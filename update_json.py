@@ -6,14 +6,17 @@ Add new wallpapers: drop images into a category folder (or a new folder = new ta
 - Existing wallpapers keep their id (favourites / applied wallpaper stay correct).
 - New images get the next ids, a small preview in preview/, and appear in their category tab.
 - base_url and tab names already in all_wallpaper_api.json are kept.
-- "is_premium": the first FREE_FIRST wallpapers of each category are free, after that they
-  alternate free / premium (about 50 / 50). A value already in all_wallpaper_api.json is kept,
-  so you can change any wallpaper by hand and the script won't undo it.
+- "is_premium": the first FREE_FIRST wallpapers of each category are free, the rest are a random
+  half premium / half free with never more than MAX_RUN of the same in a row. A value already in
+  all_wallpaper_api.json is kept (so hand edits stay); new wallpapers get a fresh pick.
+  python update_json.py --reshuffle   picks premium again for every wallpaper.
 Then push the folder to GitHub.
 """
 import json
 import os
+import random
 import re
+import sys
 
 from PIL import Image
 
@@ -32,6 +35,37 @@ NAMES = {"superhero": "Superheroes", "anime": "Anime", "animal": "Animals", "veh
          "pixel": "Pixel Art"}
 IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp")
 FREE_FIRST = 3  # first wallpapers of every category that are always free
+
+
+MAX_RUN = 2     # never more than this many premium (or free) wallpapers in a row
+RESHUFFLE = "--reshuffle" in sys.argv  # pick premium again for every wallpaper
+
+
+def premium_picks(cat, count):
+    """Premium flags for one category, in file order: the first FREE_FIRST free, the rest a
+    random half premium / half free, never more than MAX_RUN of the same in a row (so a grid
+    column or row is never all premium). Same input = same result (seeded by the category)."""
+    head = [False] * min(FREE_FIRST, count)
+    rest = max(0, count - FREE_FIRST)
+    rng = random.Random("depth-premium-" + cat)
+    left = {True: rest // 2, False: rest - rest // 2}  # premium / free still to place
+    flags, prev, run = [], False, len(head)
+    for _ in range(rest):
+        options = [f for f in (True, False) if left[f] > 0 and not (f == prev and run >= MAX_RUN)]
+        # Keep it finishable: if one kind has too many left to fit between the other kind's
+        # items without a long run, it must go now.
+        for f in (True, False):
+            if left[f] > MAX_RUN * (left[not f] + 1) - (run if f == prev else 0) and f in options:
+                options = [f]
+        if not options:
+            options = [f for f in (True, False) if left[f] > 0]
+        weights = [left[f] for f in options]
+        pick = rng.choices(options, weights=weights)[0]
+        flags.append(pick)
+        left[pick] -= 1
+        run = run + 1 if pick == prev else 1
+        prev = pick
+    return head + flags
 
 
 def number(name):
@@ -60,6 +94,7 @@ for cat in cats:
         continue
     categories.append({"key": cat, "name": names.get(cat, NAMES.get(cat, cat.replace("_", " ").title()))})
     os.makedirs(os.path.join(ROOT, PREVIEW_DIR, cat), exist_ok=True)
+    picks = premium_picks(cat, len(files))
     for pos, f in enumerate(files):
         og = "%s/%s" % (cat, f)
         stem = os.path.splitext(f)[0]
@@ -73,7 +108,7 @@ for cat in cats:
             ids[og] = next_id
             next_id += 1
             added += 1
-        is_premium = premium.get(og, pos >= FREE_FIRST and (pos - FREE_FIRST) % 2 == 1)
+        is_premium = picks[pos] if RESHUFFLE or og not in premium else premium[og]
         data.append({"id": ids[og], "category": cat, "og_file": og, "preview_file": preview,
                      "is_premium": is_premium})
 
