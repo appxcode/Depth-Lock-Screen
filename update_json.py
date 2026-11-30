@@ -6,6 +6,9 @@ Add new wallpapers: drop images into a category folder (or a new folder = new ta
 - Existing wallpapers keep their id (favourites / applied wallpaper stay correct).
 - New images get the next ids, a small preview in preview/, and appear in their category tab.
 - base_url and tab names already in all_wallpaper_api.json are kept.
+- "is_premium": the first FREE_FIRST wallpapers of each category are free, after that they
+  alternate free / premium (about 50 / 50). A value already in all_wallpaper_api.json is kept,
+  so you can change any wallpaper by hand and the script won't undo it.
 Then push the folder to GitHub.
 """
 import json
@@ -28,6 +31,7 @@ NAMES = {"superhero": "Superheroes", "anime": "Anime", "animal": "Animals", "veh
          "abstract": "Abstract", "space": "Space", "mix": "Mix", "games": "Games", "sports": "Sports",
          "pixel": "Pixel Art"}
 IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp")
+FREE_FIRST = 3  # first wallpapers of every category that are always free
 
 
 def number(name):
@@ -42,6 +46,7 @@ if os.path.exists(OUT):
 base_url = old.get("base_url", DEFAULT_BASE_URL)
 names = {c["key"]: c["name"] for c in old.get("categories", []) if "key" in c and "name" in c}
 ids = {d["og_file"]: d["id"] for d in old.get("data", [])}
+premium = {d["og_file"]: d["is_premium"] for d in old.get("data", []) if "is_premium" in d}
 next_id = max(ids.values(), default=0) + 1
 
 folders = [d for d in os.listdir(ROOT)
@@ -55,7 +60,7 @@ for cat in cats:
         continue
     categories.append({"key": cat, "name": names.get(cat, NAMES.get(cat, cat.replace("_", " ").title()))})
     os.makedirs(os.path.join(ROOT, PREVIEW_DIR, cat), exist_ok=True)
-    for f in files:
+    for pos, f in enumerate(files):
         og = "%s/%s" % (cat, f)
         stem = os.path.splitext(f)[0]
         preview = "%s/%s/%s.jpg" % (PREVIEW_DIR, cat, stem)
@@ -68,9 +73,13 @@ for cat in cats:
             ids[og] = next_id
             next_id += 1
             added += 1
-        data.append({"id": ids[og], "category": cat, "og_file": og, "preview_file": preview})
+        is_premium = premium.get(og, pos >= FREE_FIRST and (pos - FREE_FIRST) % 2 == 1)
+        data.append({"id": ids[og], "category": cat, "og_file": og, "preview_file": preview,
+                     "is_premium": is_premium})
 
 api = {"status": "success", "base_url": base_url, "categories": categories, "data": data}
 with open(OUT, "w", encoding="utf-8") as fh:
     json.dump(api, fh, indent=2, ensure_ascii=False)
-print("wallpapers: %d (new: %d), categories: %d" % (len(data), added, len(categories)))
+paid = sum(1 for d in data if d["is_premium"])
+print("wallpapers: %d (new: %d), categories: %d, premium: %d, free: %d"
+      % (len(data), added, len(categories), paid, len(data) - paid))
